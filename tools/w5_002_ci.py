@@ -39,21 +39,21 @@ BASE_IMAGE_V1 = (
     "b1add8a6f2aca6bcfcf0b9c9b522352f7ce0d62a3d556a2f2f32511aa0cca250"
 )
 PYTHON_VERSION = "3.13.15"
-IMAGE_PYTHON_VERSION = "3.13.16"
-IMAGE_PYTHON_PACKAGE = "3.13.16_git20261016-r1"
-IMAGE_GLIBC = "2.44-r9"
+IMAGE_PYTHON_VERSION = "3.13.18"
+IMAGE_PYTHON_PACKAGE = "3.13.18_git20261208-r0"
+IMAGE_GLIBC = "2.44-r32"
 PYTHON_REQUIREMENT = ">=3.13,<3.14"
 BASELINE_HEAD = "9963f2b24d9c42c03c62b97615fd650ab0eb5bc8"
 BASELINE_SOURCE_COMPOSITION = (
     "sha256:5059e1857af13d017daa9d92b58ea50a30ac5e6234227f566d4ca139c7f02957"
 )
-BUILDER_TAG = "cgr.dev/vayunetrix.com/python:3.13.16-dev"
-BUILDER_INDEX_DIGEST = "sha256:649d6e0f8359c0712b22f4aa489da7bf46e61d1984b726bf8cd55299c3c6b05b"
-BUILDER_MANIFEST_DIGEST = "sha256:6fe25bf4fd388ac8edb0934eb5eb1bda7ca2d0e7e997c6843356b5be143506ff"
+BUILDER_TAG = "cgr.dev/vayunetrix.com/python:3.13.18-dev"
+BUILDER_INDEX_DIGEST = "sha256:8ffcfa7a35c07e46eaf729bc671e7d3e0d6f8e480e363b63dbdef55774ca6c32"
+BUILDER_MANIFEST_DIGEST = "sha256:3f6c567f77b16c1111d0b9d18ce9408528054a31c25e5edd8340e9195bc75ad3"
 BUILDER_IMAGE = f"{BUILDER_TAG}@{BUILDER_MANIFEST_DIGEST}"
-RUNTIME_TAG = "cgr.dev/vayunetrix.com/python:3.13.16"
-RUNTIME_INDEX_DIGEST = "sha256:10952cdea1eed1b0664414e94141c44d18c29c7aa0fc264580f371d094a0bbae"
-RUNTIME_MANIFEST_DIGEST = "sha256:6984fc8ab2fe31cfc5bf6547e9d94987eda7663d4a0791d086dc6c871ea4d9ac"
+RUNTIME_TAG = "cgr.dev/vayunetrix.com/python:3.13.18"
+RUNTIME_INDEX_DIGEST = "sha256:ccdb9741ae6de098d4203805dcfbf80b60df12d067873cbe4920651a6a1b7320"
+RUNTIME_MANIFEST_DIGEST = "sha256:77e3f08e0e97594e3605aff6aec1dd249fcbfce9552e1aaac7f768e79937e39d"
 RUNTIME_IMAGE = f"{RUNTIME_TAG}@{RUNTIME_MANIFEST_DIGEST}"
 BASE_IMAGE = RUNTIME_IMAGE
 REPORT_PATHS_V1 = (
@@ -1128,24 +1128,14 @@ def _validate_config_v2(value: object) -> dict[str, object]:
     }:
         raise ContractError("Python 3.13 lock resolver contract differs from approval")
     if data["base_qualification"] != {
-        "accepted_findings": [
-            {
-                "id": "CVE-2025-15367",
-                "package": f"python-3.13 {IMAGE_PYTHON_PACKAGE}",
-                "severity": "Medium",
-            },
-            {
-                "id": "CVE-2026-12345",
-                "package": f"python-3.13 {IMAGE_PYTHON_PACKAGE}",
-                "severity": "Medium",
-            },
-        ],
-        "builder": {"grype_critical": 0, "trivy_critical": 0, "trivy_purl_skips": 152},
-        "claim": "zero-Critical at the recorded scanner database snapshots",
-        "runtime": {"grype_critical": 0, "trivy_critical": 0, "trivy_purl_skips": 56},
+        "accepted_findings": [],
+        "builder": {"grype_critical": None, "trivy_critical": None, "trivy_purl_skips": None},
+        "claim": "No inherited scan qualification; require fresh digest-bound reports",
+        "runtime": {"grype_critical": None, "trivy_critical": None, "trivy_purl_skips": None},
+        "status": "REQUIRES_FRESH_SCAN",
         "vulnerability_free_claim": False,
     }:
-        raise ContractError("base qualification facts differ from owner-accepted evidence")
+        raise ContractError("base qualification must not inherit results from previous image pins")
     if data["remediation"] != {
         "freshness": {"maximum_age_hours": 24, "stale_status": "INDETERMINATE"},
         "high_findings": {"inventory_required": True, "unresolved_status": "WAIVED_OR_FAIL"},

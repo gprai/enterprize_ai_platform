@@ -141,18 +141,20 @@ def test_runtime_image_is_non_root_shell_free_and_package_manager_free() -> None
     assert "apt-get" not in runtime
 
 
-def test_security_config_preserves_accepted_findings_without_overclaim() -> None:
+def test_replacement_bases_do_not_inherit_previous_scan_qualification() -> None:
     config = w5_002_ci.load_json(ROOT / "configs/ci/w5-002.json")
     w5_002_ci.validate_config(config)
     qualification = config["base_qualification"]
 
     assert qualification["vulnerability_free_claim"] is False
-    assert qualification["builder"]["trivy_purl_skips"] == 152
-    assert qualification["runtime"]["trivy_purl_skips"] == 56
-    assert [finding["severity"] for finding in qualification["accepted_findings"]] == [
-        "Medium",
-        "Medium",
-    ]
+    assert qualification["status"] == "REQUIRES_FRESH_SCAN"
+    assert qualification["accepted_findings"] == []
+    for role in ("builder", "runtime"):
+        assert qualification[role] == {
+            "grype_critical": None,
+            "trivy_critical": None,
+            "trivy_purl_skips": None,
+        }
 
 
 def test_artifact_uploads_are_exact_bounded_and_exclude_raw_outputs() -> None:

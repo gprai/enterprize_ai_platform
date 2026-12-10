@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+from tools import w5_002_ci
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_ROOT = ROOT / ".github/workflows"
@@ -117,12 +118,12 @@ def test_supply_chain_uses_exact_images_one_oci_and_no_push_or_load() -> None:
     text = _text("security-scan.yml")
 
     assert (
-        "cgr.dev/vayunetrix.com/python:3.13.16-dev@sha256:"
-        "6fe25bf4fd388ac8edb0934eb5eb1bda7ca2d0e7e997c6843356b5be143506ff"
+        "cgr.dev/vayunetrix.com/python:3.13.18-dev@sha256:"
+        "3f6c567f77b16c1111d0b9d18ce9408528054a31c25e5edd8340e9195bc75ad3"
     ) in text
     assert (
-        "cgr.dev/vayunetrix.com/python:3.13.16@sha256:"
-        "6984fc8ab2fe31cfc5bf6547e9d94987eda7663d4a0791d086dc6c871ea4d9ac"
+        "cgr.dev/vayunetrix.com/python:3.13.18@sha256:"
+        "77e3f08e0e97594e3605aff6aec1dd249fcbfce9552e1aaac7f768e79937e39d"
     ) in text
     assert '--output "type=oci,dest=$OCI_ARCHIVE"' in text
     assert 'tar -xf "$OCI_ARCHIVE" -C "$OCI_LAYOUT"' in text
@@ -132,6 +133,24 @@ def test_supply_chain_uses_exact_images_one_oci_and_no_push_or_load() -> None:
     assert 'grype "oci-archive:$OCI_ARCHIVE"' in text
     assert "--load" not in text and "--push" not in text
     assert "docker push" not in text
+
+
+def test_all_active_base_image_consumers_match_the_verified_identity() -> None:
+    config = w5_002_ci.load_json(ROOT / "configs/ci/w5-002.json")
+    workflow = _yaml("security-scan.yml")
+    environment = workflow["jobs"]["candidate"]["env"]
+    dockerfile = (ROOT / "docker/application.Dockerfile").read_text(encoding="utf-8")
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+
+    for role, reference in (
+        ("builder", w5_002_ci.BUILDER_IMAGE),
+        ("runtime", w5_002_ci.RUNTIME_IMAGE),
+    ):
+        assert config["build"][f"{role}_image"]["reference"] == reference
+        assert environment[f"{role.upper()}_IMAGE"] == reference
+        assert f"W5_002_{role.upper()}_IMAGE = {reference}\n" in makefile
+        suffix = " AS builder" if role == "builder" else ""
+        assert f"FROM {reference}{suffix}\n" in dockerfile
 
 
 def test_supply_chain_installs_exact_hash_verified_scanner_releases() -> None:
