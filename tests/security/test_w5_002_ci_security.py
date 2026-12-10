@@ -170,7 +170,7 @@ def test_artifact_uploads_are_exact_bounded_and_exclude_raw_outputs() -> None:
     assert "grype-base-builder.json" not in upload
     assert "grype-base-runtime.json" not in upload
     assert plan.count("retention-days: 7") == 1
-    assert supply.count("retention-days: 7") == 1
+    assert supply.count("retention-days: 7") == 2
 
 
 def test_secret_shaped_runtime_fragments_are_rejected_and_not_echoed() -> None:

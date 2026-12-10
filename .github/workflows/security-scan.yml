@@ -173,6 +173,7 @@ jobs:
           echo "trivy=sha256:$(sha256sum "$TRIVY_CACHE/db/metadata.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
           echo "grype=sha256:$(sha256sum "$RAW_DIR/grype-db.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - name: Scan qualified bases and the exact composed OCI content
+        id: scans
         shell: bash
         env:
           TRIVY_DATABASE_IDENTITY: ${{ steps.databases.outputs.trivy }}
@@ -230,6 +231,30 @@ jobs:
             --scanner grype --scope oci
           cleanup_layout
           trap - EXIT
+      - name: Preserve bounded vulnerability failure diagnostics
+        id: failure_diagnostics
+        if: ${{ failure() && steps.scans.outcome == 'failure' }}
+        shell: bash
+        env:
+          TRIVY_DATABASE_IDENTITY: ${{ steps.databases.outputs.trivy }}
+          GRYPE_DATABASE_IDENTITY: ${{ steps.databases.outputs.grype }}
+        run: |
+          python -B -m tools.supply_chain_diagnostics \
+            --raw-dir "$RAW_DIR" \
+            --image-identity reports/w5-002/image-identity.json \
+            --source-commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --trivy-db "$TRIVY_DATABASE_IDENTITY" --grype-db "$GRYPE_DATABASE_IDENTITY" \
+            --output "$RUNNER_TEMP/supply-chain-failure.json"
+      - name: Upload bounded failure diagnostics
+        if: ${{ failure() && steps.failure_diagnostics.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: supply-chain-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/supply-chain-failure.json
+          if-no-files-found: error
+          retention-days: 7
+          include-hidden-files: false
       - name: Generate SPDX and CycloneDX SBOMs from the same OCI archive
         shell: bash
         env:
