@@ -2400,7 +2400,7 @@ DIAGNOSTIC_PROTECTED_IDENTITIES: tuple[tuple[str, str], ...] = (
     (
         ".secrets.baseline",
         # pragma: allowlist nextline secret
-        "3fbf803f44998c43958fd111d79149565980c667930b6d1ca1ed41840220d1c9",
+        "49fc17a2f096599c3ecc48bebbf1857a0e679dd98dffc13ffe7a243a55fcaf38",
     ),
     (
         "feature-matrix.yaml",
@@ -2450,7 +2450,7 @@ DIAGNOSTIC_PROTECTED_IDENTITIES: tuple[tuple[str, str], ...] = (
     (
         "tests/security/test_precommit_controls.py",
         # pragma: allowlist nextline secret
-        "2526946d5525a9667ff3899784c664ead4c393bb7ce1e8513fff20e6be933871",
+        "7e6282c30f12893098297c83a3bc2cd5f6af9006cbf15f9a28e592094d4ccb24",
     ),
     (
         "tests/security/test_repository_security.py",
