@@ -64,6 +64,8 @@ certificate trust and transparency-log inclusion, against issuer
 syncer identities obtained from its account associations. The observed signer
 was `aa888873e7562afaaf4bafc98738afaeeda9c4c1/112fa341f3a053a0`.
 Both inventories contain Python `3.13.18_git20261208-r0` and glibc `2.44-r32`.
+The fresh image scans identify the operating-system family as `chainguard`;
+the generated identity and its validation now use that observed family.
 Python's [security release announcement](https://blog.python.org/2026/10/python-3152-31410-31318-31216-31118/)
 identifies 3.13.18 as fixing the compromised-certificate issue.
 
@@ -77,5 +79,9 @@ and no inherited accepted findings. Live digest-bound reports remain mandatory;
 Critical gates, scanner-disagreement controls and the no-waiver rule are unchanged.
 
 Verification status: publisher identity/package verification passed; 80 focused
-tests passed. Fresh base scans and the protected-main composed-image scan are
+tests, Ruff lint/format, strict mypy, actionlint, source/config validation and the
+1,043-file secret scan passed. Trivy 0.74.0 reported zero Critical findings for
+both bases, but skipped 158 builder packages and 56 runtime packages because of
+PURL namespace mismatches. Coverage remains incomplete. Grype's local database
+download stalled; its scans and the protected-main composed-image scan remain
 pending. Nothing has been deployed or image-published by this correction.
