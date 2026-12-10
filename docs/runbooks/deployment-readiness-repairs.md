@@ -1,5 +1,36 @@
 # Deployment readiness repairs — 2026-11-09
 
+## Follow-up setup corrections — 2026-11-16
+
+The read-only readiness audit after PR #38 merged found three failures that the
+earlier fixture-based checks did not catch. The local corrections are:
+
+| Failure | Correction | Regression coverage |
+| --- | --- | --- |
+| Bootstrap IAM condition attributes such as `variable = "kms:CallerAccount"` were parsed as variable declarations, causing `JSONDecodeError`. | Recognize declarations only at the Terraform file's top level; reject malformed declarations with a controlled setup error. | Read all current bootstrap `.tf` files, add a required input to a temporary copy, and exercise nested IAM attributes, comments, strings, defaults and malformed declarations. |
+| `/workspaces/{id}/tasks?include=task` returned HTTP 400 because this route rejects `include`. | List workspace tasks without that parameter and continue fetching each related task separately. | The fake service rejects `include`; advisory, disabled and non-post-plan tasks still fail readiness. |
+| Setup required `W12_MODEL_PACKAGE_ARN` although the application release accepts no model package. | Report absent, unspecified model packages under `optional_absent`. An explicitly supplied owner binding still requires creation or matching readback. | Optional absence passes without writes in both inventory and repair modes; explicit missing bindings and other required variables still fail. |
+
+Validation: **90 lifecycle, IAM handoff, readiness, security and contract tests
+passed** locally. The regression-first run reproduced the old parser and task API
+failures. Ruff lint/format and strict mypy (12 provision source files) passed.
+These checks are offline; they do not certify a live deployment.
+
+The audit also observed operational prerequisites that these source fixes do not
+change: bootstrap was bound to workload HCP execution roles; both Infracost
+associations were advisory; AWS SSO had expired; the checkout was on the feature
+branch with two untracked architecture documents; the documented owner-input file
+was absent and sandbox approval timestamps were past. Preserve those documents,
+publish the corrections, synchronize clean main, perform the separately approved
+owner setup, and supply fresh inputs before requiring a new successful `prepare`.
+Use the independent-authority instructions below for the bootstrap roles.
+Changing existing advisory task associations to mandatory is a separate owner
+setup action; `--setup-missing` is not authorization to overwrite existing setup.
+No AWS/HCP settings, Terraform runs, GitHub workflows or deployments were changed
+while implementing these corrections.
+
+## Original repair record — 2026-11-09
+
 These changes are implementation and offline-test evidence, not a deployment.
 No AWS/HCP setup, Terraform run, workflow dispatch, apply or teardown was executed.
 HCP remains the Terraform execution authority. Work from the main tracked checkout

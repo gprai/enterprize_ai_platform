@@ -346,6 +346,9 @@ class SetupFixture:
         self.profile = "owner"
         self.variables = []
         self.writes = []
+        self.task_enforcement = "mandatory"
+        self.task_enabled = True
+        self.task_stages = ["post_plan"]
         workflows = root / ".github/workflows"
         workflows.mkdir(parents=True)
         for name in ("capstone-release.yml", "w12-prerequisite-images.yml"):
@@ -374,9 +377,14 @@ class SetupFixture:
                 )
             ]
         if "/tasks" in path:
+            if "include=" in path:
+                raise ServiceError("HCP_HTTP_400_UNSUPPORTED_INCLUDE")
             return [
                 {
-                    "attributes": {"enforcement-level": "mandatory", "stages": ["post_plan"]},
+                    "attributes": {
+                        "enforcement-level": self.task_enforcement,
+                        "stages": self.task_stages,
+                    },
                     "relationships": {"task": {"data": {"id": "task-cost"}}},
                 }
             ]
@@ -392,7 +400,7 @@ class SetupFixture:
                 }
             }
         if path == "/tasks/task-cost":
-            return {"data": {"attributes": {"name": "Infracost", "enabled": True}}}
+            return {"data": {"attributes": {"name": "Infracost", "enabled": self.task_enabled}}}
         target = "bootstrap" if path.endswith("enterprise-ai-bootstrap") else "sandbox"
         directory = "infra/bootstrap" if target == "bootstrap" else "infra/environments/sandbox"
         return {
@@ -464,6 +472,130 @@ def test_setup_existing_mismatch_is_reported_not_overwritten(tmp_path: Path) -> 
         login=False,
     )
     assert summary["classification"] == "FAIL" and summary["mismatched"]
+    assert not services.writes
+
+
+def test_required_variables_reads_actual_bootstrap_source(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[2]
+    # Every current bootstrap input has a default, including owner placeholders.
+    # This inventory does not certify those defaults as deployable values.
+    assert required_variables(root / "infra/bootstrap") == set()
+    for path in (root / "infra/bootstrap").glob("*.tf"):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    (tmp_path / "required.tf").write_text('variable "required_owner_input" { type = string }')
+    assert required_variables(tmp_path) == {"required_owner_input"}
+
+
+def test_required_variables_ignores_nested_iam_attributes(tmp_path: Path) -> None:
+    (tmp_path / "main.tf").write_text(
+        """
+        data "aws_iam_policy_document" "example" {
+          statement { condition { variable = "kms:CallerAccount" } }
+        }
+        # variable "comment" {}
+        locals { text = "variable \\"string\\" {}" }
+        variable "required" { type = string }
+        variable "optional" {
+          default = { nested = { value = "example" } }
+        }
+        variable "validated" {
+          validation { condition = true error_message = "default = is not a default" }
+        }
+        """,
+        encoding="utf-8",
+    )
+    assert required_variables(tmp_path) == {"required", "validated"}
+
+
+@pytest.mark.parametrize("source", ["variable", 'variable = "bad"', 'variable "bad" {'])
+def test_required_variables_malformed_declarations_fail_closed(tmp_path: Path, source: str) -> None:
+    (tmp_path / "main.tf").write_text(source, encoding="utf-8")
+    with pytest.raises(ServiceError, match="VARIABLE"):
+        required_variables(tmp_path)
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_optional_model_package_does_not_block_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repair: bool
+) -> None:
+    from provision.setup import ensure_setup
+
+    services = SetupFixture(tmp_path)
+    services.variables = [{"name": "OWNER_BINDING", "value": "approved"}]
+    workflow = tmp_path / ".github/workflows/capstone-release.yml"
+    workflow.write_text("value: ${{ vars.W12_MODEL_PACKAGE_ARN }}", encoding="utf-8")
+    monkeypatch.setattr("provision.iam_handoff.authority", lambda *a: None)
+    summary = ensure_setup(
+        services,
+        {"bootstrap_execution": {"plan_role_arn": "tested separately"}},
+        repair=repair,
+        approve=lambda text: pytest.fail("optional absence needs no approval"),
+        login=False,
+    )
+    assert summary["classification"] == "PASS"
+    assert summary["optional_absent"] == ["GITHUB_VARIABLES_W12_MODEL_PACKAGE_ARN"]
+    assert not services.writes
+
+
+def test_optional_model_explicit_owner_binding_is_still_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from provision.setup import ensure_setup
+
+    services = SetupFixture(tmp_path)
+    workflow = tmp_path / ".github/workflows/capstone-release.yml"
+    workflow.write_text("value: ${{ vars.W12_MODEL_PACKAGE_ARN }}", encoding="utf-8")
+    monkeypatch.setattr("provision.iam_handoff.authority", lambda *a: None)
+    summary = ensure_setup(
+        services,
+        {
+            "bootstrap_execution": {"plan_role_arn": "tested separately"},
+            "github_variables": {"W12_MODEL_PACKAGE_ARN": {"value": "owner-selected"}},
+        },
+        repair=False,
+        approve=lambda text: pytest.fail("read only"),
+        login=False,
+    )
+    assert summary["classification"] == "FAIL"
+    assert "GITHUB_VARIABLES_W12_MODEL_PACKAGE_ARN" in summary["missing"]
+    assert "GITHUB_VARIABLES_OWNER_BINDING" in summary["missing"]
+    assert not services.writes
+
+
+@pytest.mark.parametrize(
+    "enforcement,enabled,stages",
+    [
+        ("advisory", True, ["post_plan"]),
+        ("mandatory", False, ["post_plan"]),
+        ("mandatory", True, ["pre_plan"]),
+    ],
+)
+def test_task_lookup_preserves_mandatory_enabled_post_plan_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    enforcement: str,
+    enabled: bool,
+    stages: list[str],
+) -> None:
+    from provision.setup import ensure_setup
+
+    services = SetupFixture(tmp_path)
+    services.variables = [{"name": "OWNER_BINDING", "value": "approved"}]
+    services.task_enforcement, services.task_enabled, services.task_stages = (
+        enforcement,
+        enabled,
+        stages,
+    )
+    monkeypatch.setattr("provision.iam_handoff.authority", lambda *a: None)
+    result = ensure_setup(
+        services,
+        {"bootstrap_execution": {"plan_role_arn": "tested separately"}},
+        repair=False,
+        approve=lambda text: pytest.fail("read only"),
+        login=False,
+    )
+    assert result["classification"] == "FAIL"
+    assert result["missing"].count("HCP_INFRACOST_TASK") == 2
     assert not services.writes
 
 
