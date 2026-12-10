@@ -77,6 +77,20 @@ secret references. Existing values are retained; supplied expected values are
 compared. Missing authoritative inputs are reported, not guessed. Missing setup
 is created only with `--setup-missing` and a per-action confirmation.
 
+Required Terraform inputs are identified from root-level `variable` declarations;
+IAM condition attributes named `variable` are not inputs. Defaulted variables,
+including owner-placeholder defaults, still require valid approved values for
+the later remote plan. Workspace run tasks are listed without an `include`
+parameter and their task identities are read separately; Infracost must remain
+enabled, mandatory and post-plan.
+
+`W12_MODEL_PACKAGE_ARN` is optional for an application-only release. If absent
+and not requested in owner inputs, setup records it in `optional_absent` and
+continues without creating it. An explicit `github_variables` specification for
+it is treated as a required owner binding, and existing values are compared
+when an expected value is supplied. Other required variables and secrets retain
+their existing checks.
+
 The current audit is workspace/repository scoped. Inherited organization variable
 sets, environment-scoped overrides and enterprise ruleset details require owner
 review; the tool does not claim to resolve every precedence rule or prove that

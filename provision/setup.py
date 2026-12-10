@@ -18,6 +18,10 @@ from tools.platformctl.policy_runner import capstone_source_commit
 from provision import iam_handoff
 from provision.services import ServiceError, Services, command, relationship
 
+# The release record permits no model package for an application-only release.
+# Other workflow references remain required unless explicitly deferred below.
+OPTIONAL_GITHUB_VARIABLES = frozenset({"W12_MODEL_PACKAGE_ARN"})
+
 
 def source_identity(services: Services) -> dict[str, str]:
     root = services.root
@@ -82,6 +86,7 @@ def ensure_setup(
         "missing": [],
         "mismatched": [],
         "deferred": [],
+        "optional_absent": [],
     }
 
     def create(label: str, action: Callable[[], Any]) -> None:
@@ -248,7 +253,7 @@ def ensure_setup(
                 if not attrs_var["sensitive"] and check[0].get("value") != attrs_var["value"]:
                     raise ServiceError("HCP_CREATED_VARIABLE_VALUE_MISMATCH")
         if target in {"sandbox", "bootstrap"}:
-            tasks = services.hcp_pages(f"/workspaces/{data['id']}/tasks?include=task")
+            tasks = services.hcp_pages(f"/workspaces/{data['id']}/tasks")
 
             def task_matches(task: dict[str, Any]) -> bool:
                 task_id = relationship(task, "task")
@@ -360,6 +365,9 @@ def ensure_setup(
                     summary["deferred"].append(label + "_CREATED_BY_PROVISION_BINDING_STAGE")
                     continue
                 spec = inputs.get("github_" + kind, {}).get(name)
+                if kind == "variables" and name in OPTIONAL_GITHUB_VARIABLES and spec is None:
+                    summary["optional_absent"].append(label)
+                    continue
                 if not spec:
                     summary["missing"].append(label)
                     continue
@@ -418,6 +426,7 @@ def ensure_setup(
 def required_variables(directory: Path) -> set[str]:
     """Conservative declaration lexer, not an HCL evaluator.
 
+    Recognize only root-level declarations, never nested attributes named variable.
     Ignore strings/comments and track block depth so validation/default objects do
     not truncate declarations. Unsupported heredocs fail closed for setup review.
     Terraform itself remains the type/value validator in the remote plan.
@@ -429,21 +438,39 @@ def required_variables(directory: Path) -> set[str]:
             r'"(?:\\.|[^"\\])*"|/\*[\s\S]*?\*/|//[^\n]*|\#[^\n]*|[A-Za-z_][A-Za-z_0-9]*|<<-?|[{}=]',
             source,
         )
-        position = 0
+        position, outer_depth = 0, 0
         while position < len(tokens):
-            if tokens[position] != "variable":
+            lexeme = tokens[position]
+            if lexeme.startswith("<<"):
+                raise ServiceError("VARIABLE_HEREDOC_REQUIRES_EXPLICIT_SETUP_CONTRACT")
+            if outer_depth or lexeme != "variable":
+                outer_depth += (lexeme == "{") - (lexeme == "}")
+                if outer_depth < 0:
+                    raise ServiceError("TERRAFORM_VARIABLE_SOURCE_UNBALANCED")
                 position += 1
                 continue
-            name = json.loads(tokens[position + 1])
-            if tokens[position + 2] != "{":
+            if (
+                position + 2 >= len(tokens)
+                or not tokens[position + 1].startswith('"')
+                or tokens[position + 2] != "{"
+            ):
                 raise ServiceError("TERRAFORM_VARIABLE_DECLARATION_INVALID")
+            try:
+                name = json.loads(tokens[position + 1])
+            except json.JSONDecodeError as exc:
+                raise ServiceError("TERRAFORM_VARIABLE_DECLARATION_INVALID") from exc
             position += 3
             depth, has_default = 1, False
             while depth and position < len(tokens):
                 lexeme = tokens[position]
                 if lexeme.startswith("<<"):
                     raise ServiceError("VARIABLE_HEREDOC_REQUIRES_EXPLICIT_SETUP_CONTRACT")
-                if depth == 1 and lexeme == "default" and tokens[position + 1] == "=":
+                if (
+                    depth == 1
+                    and lexeme == "default"
+                    and position + 1 < len(tokens)
+                    and tokens[position + 1] == "="
+                ):
                     has_default = True
                 depth += (lexeme == "{") - (lexeme == "}")
                 position += 1
@@ -451,4 +478,6 @@ def required_variables(directory: Path) -> set[str]:
                 raise ServiceError("TERRAFORM_VARIABLE_UNCLOSED")
             if not has_default:
                 names.add(name)
+        if outer_depth:
+            raise ServiceError("TERRAFORM_VARIABLE_SOURCE_UNBALANCED")
     return names
