@@ -31,7 +31,7 @@ def _qualified_image(role: str) -> dict[str, object]:
             "index_digest": w5_002_ci.BUILDER_INDEX_DIGEST,
             "manifest_digest": w5_002_ci.BUILDER_MANIFEST_DIGEST,
             "os": "linux",
-            "os_family": "wolfi",
+            "os_family": "chainguard",
             "python_package": w5_002_ci.IMAGE_PYTHON_PACKAGE,
             "reference": w5_002_ci.BUILDER_IMAGE,
             "tag": w5_002_ci.BUILDER_TAG,
@@ -42,7 +42,7 @@ def _qualified_image(role: str) -> dict[str, object]:
         "index_digest": w5_002_ci.RUNTIME_INDEX_DIGEST,
         "manifest_digest": w5_002_ci.RUNTIME_MANIFEST_DIGEST,
         "os": "linux",
-        "os_family": "wolfi",
+        "os_family": "chainguard",
         "python_package": w5_002_ci.IMAGE_PYTHON_PACKAGE,
         "reference": w5_002_ci.RUNTIME_IMAGE,
         "tag": w5_002_ci.RUNTIME_TAG,
@@ -302,6 +302,24 @@ def test_baseline_head_cannot_misidentify_changed_uncommitted_content() -> None:
 
     with pytest.raises(w5_002_ci.ContractError, match="uncommitted migration"):
         w5_002_ci.validate_image_identity(identity)
+
+
+@pytest.mark.parametrize("role", ["builder", "runtime"])
+def test_previous_python_package_cannot_qualify_a_replacement_image(role: str) -> None:
+    identity = _image_identity()
+    image = identity[f"{role}_image"]
+    assert isinstance(image, dict)
+    image["python_package"] = "3.13.16_git20261016-r1"
+    with pytest.raises(w5_002_ci.ContractError, match="qualified immutable identity"):
+        w5_002_ci.validate_image_identity(identity)
+
+
+@pytest.mark.parametrize("role", ["builder", "runtime"])
+def test_replacement_config_rejects_inherited_zero_critical_counts(role: str) -> None:
+    config = w5_002_ci.load_json(ROOT / "configs/ci/w5-002.json")
+    config["base_qualification"][role]["grype_critical"] = 0
+    with pytest.raises(w5_002_ci.ContractError, match="must not inherit"):
+        w5_002_ci.validate_config(config)
 
 
 def test_scan_summary_binds_image_database_and_all_severity_counts(tmp_path: Path) -> None:

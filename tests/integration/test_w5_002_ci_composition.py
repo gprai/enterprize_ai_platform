@@ -63,7 +63,7 @@ def test_all_five_owner_generated_lock_consumers_remain_wired() -> None:
     assert workflows.count("-lockfile=readonly") >= 3
 
 
-def test_dockerfile_uses_one_qualified_wolfi_pair_and_minimal_runtime() -> None:
+def test_dockerfile_uses_one_qualified_chainguard_pair_and_minimal_runtime() -> None:
     dockerfile = (ROOT / "docker/application.Dockerfile").read_text(encoding="utf-8")
     runtime_stage = dockerfile.split(
         f"FROM {w5_002_ci.RUNTIME_IMAGE}",
