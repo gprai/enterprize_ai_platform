@@ -1,5 +1,13 @@
 # Deployment readiness repairs — 2026-11-09
 
+## Current Infracost enforcement
+
+Keep the bootstrap and sandbox Infracost tasks Advisory and enabled for
+post-plan only. Setup accepts either Advisory or Mandatory and preserves each
+existing setting. New associations use Advisory with explicit setup approval.
+The lifecycle still checks the individual Infracost result before apply.
+This supersedes the historical Mandatory-only setup requirement below.
+
 ## Follow-up setup corrections — 2026-11-16
 
 The read-only readiness audit after PR #38 merged found three failures that the
@@ -24,8 +32,8 @@ was absent and sandbox approval timestamps were past. Preserve those documents,
 publish the corrections, synchronize clean main, perform the separately approved
 owner setup, and supply fresh inputs before requiring a new successful `prepare`.
 Use the independent-authority instructions below for the bootstrap roles.
-Changing existing advisory task associations to mandatory is a separate owner
-setup action; `--setup-missing` is not authorization to overwrite existing setup.
+At the time of that audit, setup required Mandatory associations.
+`--setup-missing` does not overwrite existing setup.
 No AWS/HCP settings, Terraform runs, GitHub workflows or deployments were changed
 while implementing these corrections.
 
@@ -100,7 +108,7 @@ inputs file before `prepare` (never edit an active context's bound inputs):
 HCP variables changed: `TFC_AWS_PROVIDER_AUTH=true`, `TFC_AWS_PLAN_ROLE_ARN`,
 `TFC_AWS_APPLY_ROLE_ARN`, environment category, non-HCL. No workspace execution-mode,
 auto-apply, token, sandbox variable or Terraform configuration is changed. Keep both
-workspaces remote/non-auto-apply and the mandatory Infracost task in place. Normal
+workspaces remote/non-auto-apply with Infracost enabled for post-plan. Normal
 `prepare` verifies those prerequisites and simulation; IAM simulation still does not
 prove SCP/service-context authorization or successful live deployment.
 
