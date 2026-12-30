@@ -21,6 +21,7 @@ from provision.services import ServiceError, Services, command, relationship
 # The release record permits no model package for an application-only release.
 # Other workflow references remain required unless explicitly deferred below.
 OPTIONAL_GITHUB_VARIABLES = frozenset({"W12_MODEL_PACKAGE_ARN"})
+DEFAULT_INFRACOST_ENFORCEMENT = "advisory"
 
 
 def source_identity(services: Services) -> dict[str, str]:
@@ -87,6 +88,7 @@ def ensure_setup(
         "mismatched": [],
         "deferred": [],
         "optional_absent": [],
+        "infracost_enforcement": {},
     }
 
     def create(label: str, action: Callable[[], Any]) -> None:
@@ -255,18 +257,24 @@ def ensure_setup(
         if target in {"sandbox", "bootstrap"}:
             tasks = services.hcp_pages(f"/workspaces/{data['id']}/tasks")
 
-            def task_matches(task: dict[str, Any]) -> bool:
+            def task_matches(task: dict[str, Any], workspace_name: str = target) -> bool:
                 task_id = relationship(task, "task")
                 if not task_id:
                     return False
                 actual = services.hcp(f"/tasks/{task_id}")["data"]["attributes"]
                 attrs_task = task.get("attributes", {})
-                return (
+                # HCP may warn on failure. The lifecycle still requires a passing
+                # result for this workspace and run before it can request apply.
+                enforcement = attrs_task.get("enforcement-level")
+                if (
                     actual.get("name") == "Infracost"
                     and actual.get("enabled") is True
-                    and attrs_task.get("enforcement-level") == "mandatory"
-                    and "post_plan" in attrs_task.get("stages", [])
-                )
+                    and enforcement in (DEFAULT_INFRACOST_ENFORCEMENT, "mandatory")
+                    and attrs_task.get("stages") == ["post_plan"]
+                ):
+                    summary["infracost_enforcement"][workspace_name] = enforcement
+                    return True
+                return False
 
             if not any(task_matches(t) for t in tasks):
                 spec = inputs.get("infracost_task_id")
@@ -281,7 +289,7 @@ def ensure_setup(
                                 "data": {
                                     "type": "workspace-tasks",
                                     "attributes": {
-                                        "enforcement-level": "mandatory",
+                                        "enforcement-level": DEFAULT_INFRACOST_ENFORCEMENT,
                                         "stages": ["post_plan"],
                                     },
                                     "relationships": {

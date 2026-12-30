@@ -11,7 +11,7 @@ source. Merge and synchronize reviewed code before operational use.
 | --- | --- | --- |
 | Source/setup inventory and local context | Owner Python process | Protected main, HCP/GitHub API readback |
 | Infrastructure plan, apply and destroy | HCP remote workspace | Exact configuration, run, plan hash and state version |
-| Infracost | HCP mandatory post-plan task | Exact task result bound to the run |
+| Infracost | HCP post-plan task, Advisory by default | Lifecycle requires a passing result for the exact workspace and run |
 | OPA | Owner's checksum-bound OPA 1.20.0 | Tracked policy, no waivers, in-memory plan |
 | Prerequisite image publication | Existing protected GitHub workflow | Successful exact-main run plus ECR digest readback |
 | Metrics server, certificate/trust managers and PKI | Owner Kubernetes/Helm commands | Explicit temporary EKS kubeconfig, tracked pinned inputs |
@@ -81,8 +81,16 @@ Required Terraform inputs are identified from root-level `variable` declarations
 IAM condition attributes named `variable` are not inputs. Defaulted variables,
 including owner-placeholder defaults, still require valid approved values for
 the later remote plan. Workspace run tasks are listed without an `include`
-parameter and their task identities are read separately; Infracost must remain
-enabled, mandatory and post-plan.
+parameter and their task identities are read separately. Both workspaces use
+enabled Infracost tasks at the post-plan stage only. Keep Advisory on the free
+plan. Setup accepts existing Advisory or Mandatory associations and reports the
+actual setting per workspace in `infracost_enforcement`. Approved creation of a
+missing association uses Advisory.
+
+HCP may allow a run to continue after an advisory failure. Use the lifecycle
+approval flow so that a failed, missing, ambiguous or speculative Infracost
+result stops apply even when HCP marks the overall stage as passed. Keep
+auto-apply off. A manual apply in the HCP UI bypasses this local check.
 
 `W12_MODEL_PACKAGE_ARN` is optional for an application-only release. If absent
 and not requested in owner inputs, setup records it in `optional_absent` and

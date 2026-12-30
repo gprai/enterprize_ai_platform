@@ -562,15 +562,101 @@ def test_optional_model_explicit_owner_binding_is_still_required(
     assert not services.writes
 
 
+@pytest.mark.parametrize("enforcement", ["advisory", "mandatory"])
+def test_existing_infracost_enforcement_is_preserved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enforcement: str
+) -> None:
+    from provision.setup import ensure_setup
+
+    services = SetupFixture(tmp_path)
+    services.variables = [{"name": "OWNER_BINDING", "value": "approved"}]
+    services.task_enforcement = enforcement
+    monkeypatch.setattr("provision.iam_handoff.authority", lambda *a: None)
+    result = ensure_setup(
+        services,
+        {"bootstrap_execution": {"plan_role_arn": "test"}, "infracost_task_id": "task-cost"},
+        repair=True,
+        approve=lambda text: pytest.fail("existing associations need no changes"),
+        login=False,
+    )
+    assert result["classification"] == "PASS"
+    assert result["infracost_enforcement"] == {"bootstrap": enforcement, "sandbox": enforcement}
+    assert not services.writes
+
+
+def test_missing_infracost_associations_default_to_advisory_after_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from provision.setup import ensure_setup
+
+    services = SetupFixture(tmp_path)
+    services.variables = [{"name": "OWNER_BINDING", "value": "approved"}]
+    monkeypatch.setattr("provision.iam_handoff.authority", lambda *a: None)
+    original_pages, original_hcp = services.hcp_pages, services.hcp
+    associations = {}
+    approvals = []
+
+    def pages(path: str) -> Any:
+        if path.endswith("/tasks"):
+            return [associations[path]] if path in associations else []
+        return original_pages(path)
+
+    def request(path: str, *args: Any) -> Any:
+        if not args:
+            return original_hcp(path)
+        method, body = args
+        assert method == "POST" and path.endswith("/tasks")
+        assert len(approvals) == len(associations) + 1
+        assert body["data"]["attributes"] == {
+            "enforcement-level": "advisory",
+            "stages": ["post_plan"],
+        }
+        associations[path] = body["data"]
+        return body
+
+    monkeypatch.setattr(services, "hcp_pages", pages)
+    monkeypatch.setattr(services, "hcp", request)
+    inputs = {"bootstrap_execution": {"plan_role_arn": "test"}, "infracost_task_id": "task-cost"}
+    inventory = ensure_setup(services, inputs, repair=False, approve=approvals.append, login=False)
+    assert inventory["classification"] == "FAIL" and not approvals and not associations
+    result = ensure_setup(services, inputs, repair=True, approve=approvals.append, login=False)
+    assert result["classification"] == "PASS"
+    assert set(associations) == {"/workspaces/ws-bootstrap/tasks", "/workspaces/ws-sandbox/tasks"}
+    assert result["infracost_enforcement"] == {"bootstrap": "advisory", "sandbox": "advisory"}
+
+
+def test_failed_advisory_result_blocks_lifecycle_even_when_stage_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    services = object.__new__(Services)
+    stage = {
+        "attributes": {"stage": "post_plan", "status": "passed"},
+        "relationships": {"task-results": {"data": [{"id": "taskrs-cost"}]}},
+    }
+    result = {
+        "task-name": "Infracost",
+        "enforcement-level": "advisory",
+        "status": "failed",
+        "is-speculative": False,
+    }
+    monkeypatch.setattr(services, "hcp_pages", lambda path: [stage])
+    monkeypatch.setattr(services, "hcp", lambda path: {"data": {"attributes": result}})
+    with pytest.raises(ServiceError, match="INFRACOST_RESULT_FAILED"):
+        hcp.infracost(services, "ws-sandbox", "run-exact")
+
+
 @pytest.mark.parametrize(
     "enforcement,enabled,stages",
     [
-        ("advisory", True, ["post_plan"]),
+        ("unknown", True, ["post_plan"]),
+        ("advisory", False, ["post_plan"]),
+        ("advisory", True, ["pre_plan"]),
+        ("advisory", True, ["pre_plan", "post_plan"]),
         ("mandatory", False, ["post_plan"]),
         ("mandatory", True, ["pre_plan"]),
     ],
 )
-def test_task_lookup_preserves_mandatory_enabled_post_plan_gate(
+def test_task_lookup_requires_known_enforcement_and_enabled_post_plan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     enforcement: str,

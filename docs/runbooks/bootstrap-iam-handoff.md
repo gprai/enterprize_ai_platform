@@ -32,7 +32,9 @@ organization:Enterprise_AI_AWS_Arch:project:enterprise-ai-capstone:workspace:ent
 
 `prepare` reports missing bindings and checks role identity/trust and the
 existing-object IAM read/update permission surface. Both workspaces require the
-mandatory Infracost post-plan task. Existing conflicting setup is not overwritten.
+enabled Infracost post-plan task. Advisory is the default for both workspaces.
+Existing Mandatory settings are preserved. The lifecycle requires a passing
+Infracost result before requesting apply. Existing conflicting setup is not overwritten.
 Missing setup values may be created only through the existing explicit
 `--setup-missing` owner approval flow. Dedicated AWS role creation or privilege
 expansion is not silently performed. These roles also need the existing bootstrap
