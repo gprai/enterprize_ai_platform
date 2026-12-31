@@ -186,9 +186,13 @@ def test_hcp_stage_journals_and_targets_correct_workspace(
                 "variables": {"mandatory_tags": {"ExpiresAt": p["values"]["workload_expires_at"]}}
             }
         },
-        "otel_collector_image": "image",
+        "otel_collector_image": "example.org/otel@sha256:" + "c" * 64,
     }
-    monkeypatch.setattr(hcp, "requested", lambda *a, **k: {"record_id": "exact"})
+    monkeypatch.setattr(
+        hcp.release,
+        "_tracked_regular_files",
+        lambda *_: {"infra/environments/sandbox/main.tf": b"terraform {}\n"},
+    )
     monkeypatch.setattr(
         hcp,
         "review",
@@ -215,6 +219,19 @@ def test_hcp_stage_journals_and_targets_correct_workspace(
     )
     assert fake.run["attributes"].get("target-addrs") == iam.TARGETS.get(stage)
     assert not fake.run["attributes"].get("is-destroy")
+    directory = Path(result["directory"])
+    raw = (directory / "release-record.json").read_bytes()
+    assert hcp.digest(raw) == result["record_sha256"]
+    assert prompts[0] == f"CREATE HCP PLAN {stage} {hcp.digest(raw)}"
+    assert fake.run["attributes"]["message"].endswith("record_sha256=" + hcp.digest(raw))
+    if stage in iam.TARGETS:
+        record = hcp.release.validate_record(
+            raw, (directory / "release-record.sha256").read_bytes(), requested=True
+        )
+        assert record["record_id"] == result["record_id"]
+        assert record["terraform"]["input_state_version_id"] == result["input_state"]["id"]
+    else:
+        assert raw == hcp.canonical(json.loads(raw))
     assert any(
         v["results"]["hcp"][stage]["post_attempted"] and not v["results"]["hcp"][stage]["run_id"]
         for v in journal

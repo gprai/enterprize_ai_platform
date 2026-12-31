@@ -124,6 +124,25 @@ Use the returned UUID as `$runId`. For approved missing setup add
 `--setup-missing`. For an expired AWS session add `--login`; the command asks
 before activating AWS SSO. Existing current sessions are reused.
 
+To review the first sandbox plan and stop before apply, run only this command.
+
+```powershell
+python -B -m provision.lifecycle provision --run-id $runId --stage identity-seed --plan-only
+```
+
+Confirm only the displayed `CREATE HCP PLAN identity-seed` prompt with its digest.
+HCP creates a non-auto-apply run. Leave it unconfirmed in HCP. For a plan with
+changes expect `HCP_PLAN_REVIEWED` and `ApplyAttempted: false`.
+
+If `RECORD_FIELD_ORDER` occurs while building the requested record, inspect the
+stage checkpoint and HCP run list before retrying. The release schema requires
+field order to be preserved through validation, hashing and storage. Never edit
+the record or its checksum. If a fix changes protected `main`, verify the new
+HCP configuration version and prepare a new context against that commit.
+
+For the full deployment sequence, resume the reviewed stage with its original
+run ID only when ready to consider apply.
+
 ```powershell
 python -B -m provision.lifecycle provision --run-id $runId --stage identity-seed
 python -B -m provision.lifecycle provision --run-id $runId --stage bootstrap-bind-seed

@@ -58,7 +58,8 @@ def requested(
     otel_image: str,
     *,
     operation: str = "deploy",
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bytes]:
+    """Return the record and the exact schema-ordered bytes used for approval and storage."""
     cfg = release._config()
     record: dict[str, Any] = {
         "schema_version": cfg["schema_version"],
@@ -97,10 +98,10 @@ def requested(
         account_id="526338061652", region="ap-southeast-1", environment="sandbox"
     )
     record["evidence"] = []
-    raw = canonical(record)
+    raw = release._canonical_bytes(record)
     release.validate_record(raw, (digest(raw) + "\n").encode(), requested=True)
     release.validate_terraform_configuration_binding(record)
-    return record
+    return record, raw
 
 
 def save_pair(directory: Path, name: str, raw: bytes) -> None:
@@ -450,9 +451,9 @@ def execute(
                 "configuration_id": config_id,
                 "expires_at": context["expires_at"],
             }
+            raw = canonical(record)
         else:
-            record = requested(context, state, config_id, inputs["otel_collector_image"])
-        raw = canonical(record)
+            record, raw = requested(context, state, config_id, inputs["otel_collector_image"])
         step = {
             "stage": stage,
             "target": target,
