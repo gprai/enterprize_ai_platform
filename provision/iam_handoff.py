@@ -272,6 +272,44 @@ def validate_delta(root: Path, plan: dict[str, Any], proof: dict[str, Any]) -> N
             raise ServiceError("IAM_REFRESH_NON_BINDING_DELTA_" + key)
 
 
+def identity_seed_inputs(plan: dict[str, Any]) -> dict[str, Any]:
+    """Check facts lost in normalization and expose only non-secret seed controls."""
+    if any(
+        plan.get(key)
+        for key in ("errored", "resource_drift", "deferred_changes", "action_invocations")
+    ):
+        raise ServiceError("IDENTITY_SEED_UNEXPECTED_OPERATIONS")
+    modules = [plan.get("prior_state", {}).get("values", {}).get("root_module", {})]
+    while modules:
+        module = modules.pop()
+        if any(r.get("mode") != "data" for r in module.get("resources", [])):
+            raise ServiceError("IDENTITY_SEED_REQUIRES_EMPTY_MANAGED_STATE")
+        modules.extend(module.get("child_modules", []))
+    for row in plan["resource_changes"]:
+        body = row["change"]
+        if (
+            row.get("mode") != "managed"
+            or row.get("previous_address") is not None
+            or row.get("deposed") is not None
+            or body.get("importing") is not None
+            or body.get("actions") != ["create"]
+            or body.get("before") is not None
+        ):
+            raise ServiceError("IDENTITY_SEED_REQUIRES_PLAIN_CREATES")
+    keys = (
+        "allow_nat_gateway",
+        "allow_public_ingress",
+        "egress_mode",
+        "network_ownership_mode",
+        "vpc_cidr",
+        "vpc_endpoint_services",
+        "w6_004_enabled",
+        "w12_capstone_enabled",
+        "w12_pki_bootstrap_access_enabled",
+    )
+    return {key: plan.get("variables", {}).get(key, {}).get("value") for key in keys}
+
+
 def validate_seed(plan: dict[str, Any], stage: str) -> None:
     allowed = set(TARGETS["identity-seed"] + ["terraform_data.owner_expiry_gate"])
     if stage == "network-seed":

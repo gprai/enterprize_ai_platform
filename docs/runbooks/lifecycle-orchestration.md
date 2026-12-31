@@ -134,6 +134,33 @@ Confirm only the displayed `CREATE HCP PLAN identity-seed` prompt with its diges
 HCP creates a non-auto-apply run. Leave it unconfirmed in HCP. For a plan with
 changes expect `HCP_PLAN_REVIEWED` and `ApplyAttempted: false`.
 
+The first sandbox plan obtains the VPC and KMS identities needed to bind
+bootstrap IAM before creating dependent resources. The lifecycle selects the
+`IDENTITY_SEED` OPA review only for the changing `identity-seed` stage. It
+checks HCP's actual targets against the journal and the two approved targets
+at review and again before any separately approved apply.
+
+| Required plan evidence | Expected value |
+| --- | --- |
+| HCP targets | `module.network.aws_vpc.this` and `module.kms.aws_kms_key.this` |
+| Resource actions | Exactly those two creates plus `terraform_data.owner_expiry_gate` creation |
+| Prior managed resources | None, including in child modules. A finalized empty state after teardown is valid. |
+| Network | Project-owned `10.60.0.0/16`, both DNS flags enabled, private endpoints only, all 14 approved service labels in order, no NAT or public ingress |
+| KMS | Enabled with rotation, seven-day deletion window and lockout protection |
+| Workloads | Foundation, temporary PKI access and capstone switches all off |
+
+Only the check for **realized** VPC endpoints is deferred for this exact
+plan. The ordinary VPC policy still requires all 14 private endpoint services.
+The seed profile cannot authorize network-seed, base, release or destroy.
+Infracost, source and state binding, tags, expiry, secret checks, the empty
+exception registry and exact owner approval still apply.
+
+After a denied plan, inspect the journal and the current HCP run. Leave the
+old run unapplied. If it still holds the workspace, the owner must review and
+discard that exact pending run before starting another. Never force-unlock it.
+After merging a policy fix, synchronize protected main and the HCP configuration
+versions, prepare a fresh context and repeat the plan-only command above.
+
 If `RECORD_FIELD_ORDER` occurs while building the requested record, inspect the
 stage checkpoint and HCP run list before retrying. The release schema requires
 field order to be preserved through validation, hashing and storage. Never edit
