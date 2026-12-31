@@ -130,6 +130,17 @@ def test_runtime_and_ci_locks_are_cpu_only_after_transitive_resolution() -> None
     assert "torch" not in checkov
 
 
+def test_application_locks_exclude_orjson_and_share_the_serializer_stack() -> None:
+    """Prevent CVE-2026-120506 from returning via either LangGraph SDK or LangSmith."""
+    runtime = w5_002_ci.validate_dependency_lock(RUNTIME_LOCK, "runtime")
+    ci = w5_002_ci.validate_dependency_lock(CI_LOCK, "ci")
+
+    for packages in (runtime, ci):
+        assert "orjson" not in packages
+    for package in ("langgraph-sdk", "langsmith", "meteorjson"):
+        assert runtime[package] == ci[package]
+
+
 def test_all_python_locks_enforce_the_certifi_security_floor() -> None:
     for lock, profile in (
         (RUNTIME_LOCK, "runtime"),

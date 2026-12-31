@@ -2520,12 +2520,12 @@ DIAGNOSTIC_PROTECTED_IDENTITIES: tuple[tuple[str, str], ...] = (
     (
         "requirements-runtime.lock",
         # pragma: allowlist nextline secret
-        "1e62b37949e690f8f7c2237fbf462e9f1a8c77723499463c5333def6c825360c",
+        "3ff959966ba539d3026d8c96bce296e51554422502793a75f4061dfdc3542a87",
     ),
     (
         "requirements-ci.lock",
         # pragma: allowlist nextline secret
-        "b6bb518e47fb6ed7c591f1ca412bc37771706997b310348647e849358d3c4bcb",
+        "b5a138e2b358e9081fb4c9c51ced501a9bc5d2d286d50b84af7882347be78b1c",
     ),
     (
         "requirements-checkov.lock",
