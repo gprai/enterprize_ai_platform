@@ -2044,6 +2044,149 @@ v2_operation := {
 
 v2_plan := object.union(approved_plan, {"evaluation_context": object.union(approved_context, {"operation": v2_operation})})
 
+seed_review_operation := {
+	"schema_version": "w12-001.plan-review.v1",
+	"action": "PLAN_REVIEW",
+	"profile": "IDENTITY_SEED",
+	"record_sha256": crypto.sha256("seed-record"),
+	"source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	"source_tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	"configuration_version_id": "cv-seed",
+	"run_id": "run-seed",
+	"plan_id": "plan-seed",
+	"plan_json_sha256": crypto.sha256("seed-plan"),
+	"workspace": "enterprise-ai-sandbox",
+	"input_state_version_id": "sv-empty",
+	"target_addrs": ["module.network.aws_vpc.this", "module.kms.aws_kms_key.this"],
+	"seed_inputs": {
+		"allow_nat_gateway": false,
+		"allow_public_ingress": false,
+		"egress_mode": "private_endpoints_only",
+		"network_ownership_mode": "project_owned",
+		"vpc_cidr": "10.60.0.0/16",
+		"vpc_endpoint_services": [
+			"S3", "DynamoDB", "ECR API", "ECR DKR", "EKS", "EKS Auth", "STS",
+			"EC2", "CloudWatch Logs", "CloudWatch Monitoring", "X-Ray", "KMS",
+			"Secrets Manager", "Bedrock Runtime",
+		],
+		"w6_004_enabled": false,
+		"w12_capstone_enabled": false,
+		"w12_pki_bootstrap_access_enabled": false,
+	},
+}
+
+seed_resource(address, kind, attributes) := {
+	"address": address,
+	"type": kind,
+	"change": {
+		"actions": ["create"],
+		"before": null,
+		"after": object.union({"tags": approved_tags, "tags_all": approved_tags, "region": "ap-southeast-1"}, attributes),
+		"after_sensitive": {},
+		"after_unknown": {"id": true},
+	},
+}
+
+seed_review_plan := object.union(approved_plan, {
+	"evaluation_context": object.union(approved_context, {"operation": seed_review_operation}),
+	"resource_changes": [
+		seed_resource("module.network.aws_vpc.this", "aws_vpc", {
+			"cidr_block": "10.60.0.0/16",
+			"enable_dns_support": true,
+			"enable_dns_hostnames": true,
+		}),
+		seed_resource("module.kms.aws_kms_key.this", "aws_kms_key", {
+			"enable_key_rotation": true,
+			"deletion_window_in_days": 7,
+			"is_enabled": true,
+			"bypass_policy_lockout_safety_check": false,
+		}),
+		owner_expiry_gate,
+	],
+})
+
+test_identity_seed_only_defers_endpoint_inventory_for_the_exact_seed if {
+	every state in [null, "sv-empty"] {
+		plan := json.patch(seed_review_plan, [{"op": "replace", "path": "/evaluation_context/operation/input_state_version_id", "value": state}])
+		result := decision with input as plan
+		result.allow == true
+		result.findings == []
+	}
+}
+
+test_identical_ordinary_vpc_plans_still_require_all_private_endpoints if {
+	every profile, state in {"INITIAL_EMPTY_STATE": null, "RECOVERY_EXISTING_STATE": "sv-empty"} {
+		op := object.union(object.remove(seed_review_operation, {"target_addrs", "seed_inputs"}), {"profile": profile, "input_state_version_id": state})
+		plan := json.patch(seed_review_plan, [{"op": "replace", "path": "/evaluation_context/operation", "value": op}])
+		result := decision with input as plan
+		result.allow == false
+		{finding.policy_id | some finding in result.findings} == {"W5-NET-001"}
+	}
+}
+
+test_identity_seed_keeps_kms_tag_and_exception_checks if {
+	every path, id in {
+		"/resource_changes/1/change/after/deletion_window_in_days": "W5-KMS-001",
+		"/resource_changes/0/change/after/tags_all/Owner": "W5-TAG-001",
+	} {
+		plan := json.patch(seed_review_plan, [{"op": "remove", "path": path}])
+		result := decision with input as plan
+		result.allow == false
+		id in {item.policy_id | some item in result.findings}
+	}
+	denied := decision with input as seed_review_plan with data.exceptions as [{"invalid": true}]
+	denied.allow == false
+	"W5-EXC-001" in {item.policy_id | some item in denied.findings}
+}
+
+test_identity_seed_rejects_unbound_or_unsafe_inputs if {
+	every field, value in {
+		"profile": "NETWORK_SEED",
+		"target_addrs": ["module.network.aws_vpc.this"],
+		"workspace": "enterprise-ai-bootstrap",
+		"input_state_version_id": "",
+		"plan_json_sha256": "wrong",
+		"seed_inputs/allow_nat_gateway": true,
+		"seed_inputs/allow_public_ingress": true,
+		"seed_inputs/egress_mode": "internet",
+		"seed_inputs/vpc_endpoint_services": ["S3"],
+		"seed_inputs/w6_004_enabled": true,
+		"seed_inputs/w12_capstone_enabled": true,
+		"seed_inputs/w12_pki_bootstrap_access_enabled": true,
+	} {
+		plan := json.patch(seed_review_plan, [{"op": "replace", "path": concat("", ["/evaluation_context/operation/", field]), "value": value}])
+		result := decision with input as plan
+		result.allow == false
+		"W5-NET-001" in policy_ids_for(plan)
+	}
+}
+
+test_identity_seed_cannot_expand_or_change_resource_scope if {
+	every patch in [
+		{"op": "add", "path": "/-", "value": safe_anchor},
+		{"op": "add", "path": "/-", "value": change("aws_internet_gateway.extra", "aws_internet_gateway", {})},
+		{"op": "remove", "path": "/2"},
+		{"op": "remove", "path": "/0"},
+		{"op": "replace", "path": "/0/address", "value": "aws_vpc.extra"},
+		{"op": "replace", "path": "/1/type", "value": "aws_vpc"},
+		{"op": "replace", "path": "/1/change/actions", "value": ["update"]},
+		{"op": "replace", "path": "/1/change/actions", "value": ["delete", "create"]},
+		{"op": "replace", "path": "/0/change/after/cidr_block", "value": "10.0.0.0/16"},
+		{"op": "replace", "path": "/0/change/after/enable_dns_support", "value": false},
+		{"op": "replace", "path": "/0/change/after/enable_dns_hostnames", "value": false},
+		{"op": "replace", "path": "/1/change/after/enable_key_rotation", "value": false},
+		{"op": "replace", "path": "/1/change/after/bypass_policy_lockout_safety_check", "value": true},
+		{"op": "replace", "path": "/1/change/after_unknown", "value": {"policy": true}},
+		{"op": "replace", "path": "/0/change/after_sensitive", "value": {"tags": true}},
+		{"op": "replace", "path": "/2/change/after/input", "value": "2026-09-03T00:00:00Z"},
+	] {
+		changes := json.patch(seed_review_plan.resource_changes, [patch])
+		plan := object.union(seed_review_plan, {"resource_changes": changes})
+		result := decision with input as plan
+		result.allow == false
+	}
+}
+
 test_production_decision_requires_v2_profile if {
 	result := decision with input as approved_plan
 	result.schema_version == "w5-004.policy-decision.v2"

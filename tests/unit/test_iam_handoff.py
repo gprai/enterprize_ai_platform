@@ -166,6 +166,88 @@ def test_seed_rejects_dependent_service_or_delete() -> None:
 
 
 @pytest.mark.parametrize(
+    "override",
+    [
+        {"target-addrs": None},
+        {"target-addrs": iam.TARGETS["network-seed"]},
+        {"target-addrs": [*iam.TARGETS["identity-seed"], "module.eks"]},
+        {"replace-addrs": ["module.kms.aws_kms_key.this"]},
+        {"refresh-only": True},
+        {"minimal-refresh": True},
+        {"refresh": False},
+    ],
+)
+def test_identity_seed_rechecks_hcp_scope(override: dict[str, Any]) -> None:
+    step = {
+        "stage": "identity-seed",
+        "run_id": "run-seed",
+        "target": "sandbox",
+        "configuration_id": "cv-seed",
+        "targets": list(iam.TARGETS["identity-seed"]),
+        "message": "stage=identity-seed",
+    }
+    run = {
+        "id": "run-seed",
+        "attributes": {
+            "message": step["message"],
+            "auto-apply": False,
+            "plan-only": False,
+            "target-addrs": list(iam.TARGETS["identity-seed"]),
+        },
+        "relationships": {
+            "workspace": {"data": {"id": "ws-sandbox"}},
+            "configuration-version": {"data": {"id": "cv-seed"}},
+        },
+    }
+    hcp.assert_run(run, step, "ws-sandbox")
+    run["attributes"].update(override)
+    with pytest.raises(ServiceError, match="IDENTITY_SEED_RUN_SCOPE_MISMATCH"):
+        hcp.assert_run(run, step, "ws-sandbox")
+
+
+@pytest.mark.parametrize(
+    "field", ["errored", "deferred_changes", "action_invocations", "resource_drift"]
+)
+def test_identity_seed_rejects_unreviewed_operations(field: str) -> None:
+    with pytest.raises(ServiceError, match="IDENTITY_SEED_UNEXPECTED_OPERATIONS"):
+        iam.identity_seed_inputs({field: True})
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"mode": "data"},
+        {"previous_address": "aws_vpc.old"},
+        {"deposed": "old"},
+        {"change": {"actions": ["create"], "importing": {"id": "existing"}}},
+        {"change": {"actions": ["create"], "before": {"id": "existing"}}},
+        {"change": {"actions": ["update"]}},
+    ],
+)
+def test_identity_seed_checks_metadata_before_normalization(override: dict[str, Any]) -> None:
+    row = {"mode": "managed", "change": {"actions": ["create"]}, **override}
+    with pytest.raises(ServiceError, match="IDENTITY_SEED_REQUIRES_PLAIN_CREATES"):
+        iam.identity_seed_inputs({"resource_changes": [row]})
+
+
+def test_identity_seed_limits_opa_inputs_and_requires_empty_managed_state() -> None:
+    resource = {"mode": "data"}
+    root = {"child_modules": [{"resources": [resource]}]}
+    plan = {
+        "prior_state": {"values": {"root_module": root}},
+        "variables": {"allow_nat_gateway": {"value": False}, "unrelated": {"value": "private"}},
+        "resource_changes": [],
+    }
+    inputs = iam.identity_seed_inputs(plan)
+    assert "unrelated" not in inputs
+    assert inputs["allow_nat_gateway"] is False
+    assert inputs["allow_public_ingress"] is None
+    resource["mode"] = "managed"
+    with pytest.raises(ServiceError, match="IDENTITY_SEED_REQUIRES_EMPTY_MANAGED_STATE"):
+        iam.identity_seed_inputs(plan)
+
+
+@pytest.mark.parametrize(
     "stage", ["identity-seed", "network-seed", "bootstrap-bind-seed", "bootstrap-bind-complete"]
 )
 def test_hcp_stage_journals_and_targets_correct_workspace(

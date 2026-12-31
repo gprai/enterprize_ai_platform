@@ -2293,6 +2293,7 @@ network_topology_invalid(change) if {
 network_topology_invalid(change) if {
 	change.type == "aws_vpc"
 	endpoint_services != approved_endpoint_services
+	not identity_seed_review_valid
 }
 
 network_topology_invalid(change) if {
@@ -4074,27 +4075,87 @@ valid_w12_initial_action(change) if {
 	change.change.after_unknown == {}
 }
 
-w12_initial_plan_review_profile_valid if {
-	is_object(operational)
-	object.keys(operational) == {
+w12_review_binding_valid(op) if {
+	is_object(op)
+	object.keys(op) == {
 		"schema_version", "action", "profile", "record_sha256", "source_commit",
 		"source_tree", "configuration_version_id", "run_id", "plan_id",
 		"plan_json_sha256", "workspace", "input_state_version_id",
 	}
-	operational.schema_version == "w12-001.plan-review.v1"
-	operational.action == "PLAN_REVIEW"
-	operational.profile == "INITIAL_EMPTY_STATE"
-	operational.workspace == "enterprise-ai-sandbox"
-	operational.input_state_version_id == null
-	regex.match("^[0-9a-f]{64}$", operational.record_sha256)
-	regex.match("^[0-9a-f]{40}$", operational.source_commit)
-	regex.match("^[0-9a-f]{40}$", operational.source_tree)
-	regex.match("^[0-9a-f]{64}$", operational.plan_json_sha256)
-	regex.match("^cv-[A-Za-z0-9]+$", operational.configuration_version_id)
-	regex.match("^run-[A-Za-z0-9]+$", operational.run_id)
-	regex.match("^plan-[A-Za-z0-9]+$", operational.plan_id)
+	op.schema_version == "w12-001.plan-review.v1"
+	op.action == "PLAN_REVIEW"
+	op.workspace == "enterprise-ai-sandbox"
+	regex.match("^[0-9a-f]{64}$", op.record_sha256)
+	regex.match("^[0-9a-f]{40}$", op.source_commit)
+	regex.match("^[0-9a-f]{40}$", op.source_tree)
+	regex.match("^[0-9a-f]{64}$", op.plan_json_sha256)
+	regex.match("^cv-[A-Za-z0-9]+$", op.configuration_version_id)
+	regex.match("^run-[A-Za-z0-9]+$", op.run_id)
+	regex.match("^plan-[A-Za-z0-9]+$", op.plan_id)
 	input.terraform_version == "1.16.1"
 	input.variables.aws_region.value == "ap-southeast-1"
+}
+
+identity_seed_state_valid if operational.input_state_version_id == null
+
+identity_seed_state_valid if regex.match("^sv-[A-Za-z0-9]+$", operational.input_state_version_id)
+
+# Only this first, targeted sandbox stage may defer endpoint creation. Nothing
+# can consume the VPC yet. The ordinary VPC rule still checks realized services.
+identity_seed_review_valid if {
+	operational.profile == "IDENTITY_SEED"
+	w12_review_binding_valid(object.remove(operational, {"target_addrs", "seed_inputs"}))
+	identity_seed_state_valid
+	operational.target_addrs == [platform_vpc_address, platform_kms_address]
+	operational.seed_inputs == {
+		"allow_nat_gateway": false,
+		"allow_public_ingress": false,
+		"egress_mode": "private_endpoints_only",
+		"network_ownership_mode": "project_owned",
+		"vpc_cidr": "10.60.0.0/16",
+		"vpc_endpoint_services": [
+			"S3", "DynamoDB", "ECR API", "ECR DKR", "EKS", "EKS Auth", "STS",
+			"EC2", "CloudWatch Logs", "CloudWatch Monitoring", "X-Ray", "KMS",
+			"Secrets Manager", "Bedrock Runtime",
+		],
+		"w6_004_enabled": false,
+		"w12_capstone_enabled": false,
+		"w12_pki_bootstrap_access_enabled": false,
+	}
+	expected := {
+		platform_vpc_address: "aws_vpc",
+		platform_kms_address: "aws_kms_key",
+		"terraform_data.owner_expiry_gate": "terraform_data",
+	}
+	count(resource_changes) == count(expected)
+	object.keys(changes_by_address) == object.keys(expected)
+	every candidate in resource_changes {
+		candidate.type == expected[candidate.address]
+		candidate.change.actions == ["create"]
+		candidate.change.before == null
+		valid_change(candidate)
+		change_has_no_sensitive_markers(candidate)
+		not critical_unknown_present(candidate)
+	}
+	vpc := after(changes_by_address[platform_vpc_address])
+	vpc.region == input.variables.aws_region.value
+	vpc.cidr_block == operational.seed_inputs.vpc_cidr
+	vpc.enable_dns_support == true
+	vpc.enable_dns_hostnames == true
+	object.get(vpc, "assign_generated_ipv6_cidr_block", null) in {null, false}
+	key := after(changes_by_address[platform_kms_address])
+	key.region == input.variables.aws_region.value
+	key.is_enabled == true
+	key.enable_key_rotation == true
+	key.bypass_policy_lockout_safety_check == false
+}
+
+operational_profile_valid if identity_seed_review_valid
+
+w12_initial_plan_review_profile_valid if {
+	w12_review_binding_valid(operational)
+	operational.profile == "INITIAL_EMPTY_STATE"
+	operational.input_state_version_id == null
 	count(resource_changes) > 0
 	some change in resource_changes
 	change.change.actions == ["create"]
@@ -4122,26 +4183,9 @@ valid_w12_recovery_action(change) if {
 }
 
 w12_recovery_plan_review_profile_valid if {
-	is_object(operational)
-	object.keys(operational) == {
-		"schema_version", "action", "profile", "record_sha256", "source_commit",
-		"source_tree", "configuration_version_id", "run_id", "plan_id",
-		"plan_json_sha256", "workspace", "input_state_version_id",
-	}
-	operational.schema_version == "w12-001.plan-review.v1"
-	operational.action == "PLAN_REVIEW"
+	w12_review_binding_valid(operational)
 	operational.profile == "RECOVERY_EXISTING_STATE"
-	operational.workspace == "enterprise-ai-sandbox"
 	regex.match("^sv-[A-Za-z0-9]+$", operational.input_state_version_id)
-	regex.match("^[0-9a-f]{64}$", operational.record_sha256)
-	regex.match("^[0-9a-f]{40}$", operational.source_commit)
-	regex.match("^[0-9a-f]{40}$", operational.source_tree)
-	regex.match("^[0-9a-f]{64}$", operational.plan_json_sha256)
-	regex.match("^cv-[A-Za-z0-9]+$", operational.configuration_version_id)
-	regex.match("^run-[A-Za-z0-9]+$", operational.run_id)
-	regex.match("^plan-[A-Za-z0-9]+$", operational.plan_id)
-	input.terraform_version == "1.16.1"
-	input.variables.aws_region.value == "ap-southeast-1"
 	count(resource_changes) > 0
 	some change in resource_changes
 	change.change.actions in [["create"], ["update"]]

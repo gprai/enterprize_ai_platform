@@ -153,6 +153,19 @@ def assert_run(run: dict[str, Any], step: dict[str, Any], workspace: str) -> Non
         raise ServiceError("EXACT_HCP_RUN_BINDING_MISMATCH")
     if attrs.get("is-destroy", False) != step.get("destroy", False):
         raise ServiceError("EXACT_RUN_DESTROY_FLAG_MISMATCH")
+    if step.get("stage") == "identity-seed":
+        targets = iam_handoff.TARGETS["identity-seed"]
+        if (
+            step["target"] != "sandbox"
+            or step.get("destroy")
+            or step.get("targets") != targets
+            or attrs.get("target-addrs") != targets
+            or attrs.get("replace-addrs")
+            or attrs.get("refresh-only")
+            or attrs.get("minimal-refresh")
+            or attrs.get("refresh", True) is not True
+        ):
+            raise ServiceError("IDENTITY_SEED_RUN_SCOPE_MISMATCH")
 
 
 def infracost(services: Services, workspace: str, run_id: str) -> str:
@@ -294,6 +307,12 @@ def review(
         "workspace": release._config()[f"hcp_{step['target']}_workspace"],
         "input_state_version_id": step["input_state"]["id"],
     }
+    if step["stage"] == "identity-seed" and changes:
+        evaluation["operation"].update(
+            profile="IDENTITY_SEED",
+            target_addrs=run["attributes"]["target-addrs"],
+            seed_inputs=iam_handoff.identity_seed_inputs(plan),
+        )
     if step.get("destroy") or (step["stage"] == "pki-disable" and changes):
         expiry = min(
             datetime.fromisoformat(context["expires_at"].replace("Z", "+00:00")),
