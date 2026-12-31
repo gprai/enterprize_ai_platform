@@ -161,9 +161,16 @@ def orchestration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     fake = FakeHcp(tmp_path)
     value: dict[str, Any] = context()
     value["bindings"] = {"workspaces": {"sandbox": "ws-exact"}}
-    inputs = {"otel_collector_image": "image", "stages": {"base": {"variables": {}}}}
+    inputs = {
+        "otel_collector_image": "example.org/otel@sha256:" + "c" * 64,
+        "stages": {"base": {"variables": {}}},
+    }
     journal: list[dict[str, Any]] = []
-    monkeypatch.setattr(hcp, "requested", lambda *a, **k: {"record_id": "record-test"})
+    monkeypatch.setattr(
+        hcp.release,
+        "_tracked_regular_files",
+        lambda *_: {"infra/environments/sandbox/main.tf": b"terraform {}\n"},
+    )
     monkeypatch.setattr(
         hcp,
         "review",
